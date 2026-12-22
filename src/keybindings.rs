@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use toml::Value;
 
-use crate::{herdr, Result};
+use crate::{herdr, Action, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Mode {
@@ -20,22 +20,21 @@ pub struct Hint {
     pub group: &'static str,
     pub key: String,
     pub label: String,
-    pub action: String,
+    pub action: Action,
 }
 
 impl Hint {
-    fn new(group: &'static str, key: &str, label: &str, action: &str) -> Self {
+    fn new(group: &'static str, key: &str, label: &str, action: Action) -> Self {
         Self {
             group,
             key: normalize(key),
             label: label.into(),
-            action: action.into(),
+            action,
         }
     }
 }
 
 pub struct Guide {
-    pub prefix: String,
     pub hints: Vec<Hint>,
     pub navigation: Vec<Hint>,
     pub resize: Vec<Hint>,
@@ -46,10 +45,19 @@ fn normalize(key: &str) -> String {
     let base = match parts.pop().unwrap_or_default() {
         "comma" => ",",
         "minus" => "-",
-        "control" => "ctrl",
+        "plus" => "+",
+        "ampersand" => "&",
+        "backtick" => "`",
         "escape" => "esc",
         other => other,
     };
+    for modifier in &mut parts {
+        *modifier = match *modifier {
+            "control" => "ctrl",
+            "cmd" => "super",
+            other => other,
+        };
+    }
     parts.sort_unstable();
     parts.push(base);
     parts.join("+")
@@ -63,17 +71,20 @@ pub fn key_name(event: KeyEvent) -> String {
     if event.modifiers.contains(KeyModifiers::CONTROL) {
         modifiers.push("ctrl");
     }
+    let shifted = matches!(event.code, KeyCode::BackTab)
+        || matches!(event.code, KeyCode::Char(c) if c.is_ascii_uppercase())
+        || (event.modifiers.contains(KeyModifiers::SHIFT)
+            && !matches!(event.code, KeyCode::Char(c) if c.is_ascii_punctuation()));
+    if shifted {
+        modifiers.push("shift");
+    }
+    if event.modifiers.contains(KeyModifiers::SUPER) {
+        modifiers.push("super");
+    }
     let base = match event.code {
         KeyCode::Char(' ') => "space".into(),
-        KeyCode::Char(c) => {
-            if c.is_ascii_uppercase()
-                || (c.is_ascii_alphabetic() && event.modifiers.contains(KeyModifiers::SHIFT))
-            {
-                modifiers.push("shift");
-            }
-            c.to_ascii_lowercase().to_string()
-        }
-        KeyCode::BackTab => "shift+tab".into(),
+        KeyCode::Char(c) => c.to_ascii_lowercase().to_string(),
+        KeyCode::BackTab => "tab".into(),
         KeyCode::F(n) => format!("f{n}"),
         code => format!("{code:?}").to_lowercase(),
     };
@@ -146,10 +157,6 @@ impl Guide {
             .and_then(Value::as_table)
             .cloned()
             .unwrap_or_default();
-        let prefix = keys
-            .get("prefix")
-            .and_then(|v| bindings(v).first().copied())
-            .unwrap_or("ctrl+b");
         let mut hints = Vec::new();
         let mut navigation = Vec::new();
         let mut resize = Vec::new();
@@ -179,17 +186,11 @@ impl Guide {
             .into_iter()
             .flatten()
         {
-            let Some(key) = command
-                .get("key")
-                .and_then(Value::as_str)
-                .and_then(|s| s.strip_prefix("prefix+"))
-            else {
+            let Some(keys) = command.get("key") else {
                 continue;
             };
             let cmd = command.get("command").and_then(Value::as_str).unwrap_or("");
-            if cmd == "herdr-keyhints.open" {
-                continue;
-            }
+            let kind = command.get("type").and_then(Value::as_str);
             let description = command
                 .get("description")
                 .and_then(Value::as_str)
@@ -202,8 +203,22 @@ impl Guide {
                         "custom command"
                     }
                 });
-            seen.insert(normalize(key));
-            hints.push(Hint::new("Custom", key, description, "custom"));
+            for key in bindings(keys)
+                .into_iter()
+                .filter_map(|s| s.strip_prefix("prefix+"))
+            {
+                if !seen.insert(normalize(key)) || cmd.trim().is_empty() {
+                    continue;
+                }
+                let action = match kind {
+                    Some("shell") => Action::Shell(cmd.into()),
+                    Some("plugin_action") if cmd != "herdr-keyhints.open" => {
+                        Action::Plugin(cmd.into())
+                    }
+                    _ => continue,
+                };
+                hints.push(Hint::new("Custom", key, description, action));
+            }
         }
         for (name, default) in entries {
             for key in bindings(keys.get(&name).unwrap_or(&default)) {
@@ -211,12 +226,15 @@ impl Guide {
                     continue;
                 }
                 if let Some(direction) = name.strip_prefix("navigate_") {
-                    navigation.push(Hint::new(
-                        "Navigate",
-                        key,
-                        &direction.replace('_', " "),
-                        direction,
-                    ));
+                    if let Some(action) = Action::builtin(direction) {
+                        navigation.push(Hint::new(
+                            "Navigate",
+                            key,
+                            &direction.replace('_', " "),
+                            action,
+                        ));
+                    }
+                    continue;
                 }
                 let Some(rhs) = key.strip_prefix("prefix+") else {
                     continue;
@@ -224,7 +242,9 @@ impl Guide {
                 if !seen.insert(normalize(rhs)) {
                     continue;
                 }
-                hints.push(Hint::new(group_for(&name), rhs, &label(&name), &name));
+                if let Some(action) = Action::builtin(&name) {
+                    hints.push(Hint::new(group_for(&name), rhs, &label(&name), action));
+                }
             }
         }
         for (key, direction) in [("h", "left"), ("j", "down"), ("k", "up"), ("l", "right")] {
@@ -232,10 +252,16 @@ impl Guide {
                 "Resize",
                 key,
                 direction,
-                &format!("resize_pane_{direction}"),
+                Action::Pane("resize", direction),
             ));
         }
-        navigation.push(Hint::new("Navigate", "1..9", "switch tab", "switch_tab"));
+        navigation.push(Hint::new(
+            "Navigate",
+            "1..9",
+            "switch tab",
+            Action::Focus("tab", "tabs", "number"),
+        ));
+        hints.retain(|hint| !matches!(hint.key.as_str(), "esc" | "ctrl+c" | ""));
         hints.sort_by_key(|hint| match hint.group {
             "Panes" => 0,
             "Tabs" => 1,
@@ -244,7 +270,6 @@ impl Guide {
             _ => 4,
         });
         Ok(Self {
-            prefix: prefix.into(),
             hints,
             navigation,
             resize,
@@ -279,9 +304,62 @@ type = "plugin_action"
 description = "Settings"
 command = "scope.settings"
 "#).unwrap();
-        assert_eq!(guide.prefix, "ctrl+a");
         assert_eq!(guide.hints.len(), 2);
-        assert_eq!(guide.hints[0].action, "zoom");
+        assert_eq!(guide.hints[0].action, Action::builtin("zoom").unwrap());
         assert_eq!(guide.hints[1].key, ",");
+    }
+    #[test]
+    fn only_executable_bindings_are_listed() {
+        let guide = Guide::parse(
+            r#"[keys]
+# settings = "prefix+s"
+# split_vertical = "prefix+v"
+# close_pane = "prefix+x"
+# zoom = "prefix+z"
+"#,
+            r#"
+[[keys.command]]
+key = "prefix+v"
+type = "shell"
+command = "run split"
+[[keys.command]]
+key = "prefix+x"
+type = "popup"
+command = "other"
+[[keys.command]]
+key = "prefix+z"
+type = "plugin_action"
+command = "herdr-keyhints.open"
+[[keys.command]]
+key = "prefix+comma"
+type = "plugin_action"
+command = "scope.settings"
+"#,
+        )
+        .unwrap();
+        assert_eq!(guide.hints.len(), 2);
+        assert_eq!(guide.hints[0].action, Action::Shell("run split".into()));
+        assert_eq!(
+            guide.hints[1].action,
+            Action::Plugin("scope.settings".into())
+        );
+    }
+
+    #[test]
+    fn modifiers_match_terminal_key_events() {
+        for (code, mods, name) in [
+            (KeyCode::Char('h'), KeyModifiers::CONTROL, "ctrl+h"),
+            (KeyCode::Char('j'), KeyModifiers::CONTROL, "ctrl+j"),
+            (KeyCode::Char('T'), KeyModifiers::SHIFT, "shift+t"),
+            (KeyCode::BackTab, KeyModifiers::SHIFT, "shift+tab"),
+            (
+                KeyCode::Left,
+                KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+                "shift+ctrl+left",
+            ),
+            (KeyCode::Char(','), KeyModifiers::NONE, "comma"),
+        ] {
+            assert_eq!(key_name(KeyEvent::new(code, mods)), normalize(name));
+        }
     }
 }

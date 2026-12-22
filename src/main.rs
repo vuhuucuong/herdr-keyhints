@@ -1,10 +1,14 @@
 mod actions;
+mod dispatch;
 mod keybindings;
+mod prompt;
 mod renderer;
 
 use actions::Action;
 use crossterm::event::{self, Event, KeyEventKind};
+use dispatch::Handoff;
 use keybindings::{key_name, Guide, Hint, Mode};
+use prompt::{Prompt, Response};
 use std::process::Command;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -34,11 +38,16 @@ fn matches_key(binding: &str, key: &str) -> bool {
 }
 
 fn run(terminal: &mut ratatui::DefaultTerminal, guide: &Guide) -> Result<()> {
-    let mut mode = Mode::Prefix;
+    let mut mode = if std::env::var("KEYHINTS_NAVIGATE").as_deref() == Ok("1") {
+        Mode::Navigate
+    } else {
+        Mode::Prefix
+    };
     let mut page = 0;
     let mut message = String::new();
+    let mut prompt: Option<Prompt> = None;
     loop {
-        terminal.draw(|f| renderer::draw(f, guide, mode, &mut page, &message))?;
+        terminal.draw(|f| renderer::draw(f, guide, mode, &mut page, &message, prompt.is_some()))?;
         let Event::Key(event) = event::read()? else {
             continue;
         };
@@ -47,8 +56,24 @@ fn run(terminal: &mut ratatui::DefaultTerminal, guide: &Guide) -> Result<()> {
         }
         let key = key_name(event);
         message.clear();
+        if key == "ctrl+c" {
+            break;
+        }
+        if let Some(active) = &mut prompt {
+            match active.input(event) {
+                Response::Cancel => prompt = None,
+                Response::Editing => message = active.message(),
+                Response::Submit => match active.submit() {
+                    Ok(()) => break,
+                    Err(err) => {
+                        prompt = None;
+                        message = err.to_string();
+                    }
+                },
+            }
+            continue;
+        }
         match key.as_str() {
-            "ctrl+c" => break,
             "esc" if mode == Mode::Prefix => break,
             "esc" => {
                 mode = Mode::Prefix;
@@ -56,14 +81,6 @@ fn run(terminal: &mut ratatui::DefaultTerminal, guide: &Guide) -> Result<()> {
                 continue;
             }
             "enter" if mode != Mode::Prefix => break,
-            "right" | "pagedown" => {
-                page += 1;
-                continue;
-            }
-            "left" | "pageup" => {
-                page = page.saturating_sub(1);
-                continue;
-            }
             _ => {}
         }
         let Some(hint) = guide
@@ -71,27 +88,55 @@ fn run(terminal: &mut ratatui::DefaultTerminal, guide: &Guide) -> Result<()> {
             .iter()
             .find(|hint| matches_key(&hint.key, &key))
         else {
-            message = format!("{key} is unassigned here");
+            match key.as_str() {
+                "right" | "pagedown" => page += 1,
+                "left" | "pageup" => page = page.saturating_sub(1),
+                _ => message = format!("{key} is unassigned here"),
+            }
             continue;
         };
-        let action = Action::from_hint(hint);
-        if matches!(action, Action::Native) {
-            message = format!("Esc, then {} → {}  {}", guide.prefix, key, hint.label);
-            continue;
-        }
-        match action.run(mode, &key) {
-            Ok(None) => break,
-            Ok(Some(next)) => {
-                mode = next;
+        match &hint.action {
+            Action::Mode(next) => {
+                mode = *next;
                 page = 0;
             }
-            Err(err) => message = err.to_string(),
+            Action::Close(resource) | Action::Rename(resource) => {
+                match Prompt::new(resource, matches!(hint.action, Action::Rename(_))) {
+                    Ok(next) => {
+                        message = next.message();
+                        prompt = Some(next);
+                    }
+                    Err(err) => message = err.to_string(),
+                }
+            }
+            action => match action.run(&key) {
+                Ok(()) if action.closes_on_success(mode) => break,
+                // Herdr keeps a popup attached to its original tab. Reopen it
+                // on the new workspace so movement can continue there.
+                Ok(())
+                    if matches!(action, Action::Focus("workspace", _, _))
+                        && dispatch::in_guide() =>
+                {
+                    dispatch::resume_navigation()?;
+                    break;
+                }
+                Ok(()) => page = 0,
+                Err(err) => message = err.to_string(),
+            },
         }
     }
     Ok(())
 }
 
 fn main() -> Result<()> {
+    let mut args = std::env::args().skip(1);
+    match args.next().as_deref() {
+        Some("--handoff") => {
+            return dispatch::handoff(Handoff::Plugin(args.next().ok_or("Missing plugin action")?))
+        }
+        Some("--resume-navigation") => return dispatch::handoff(Handoff::Navigate),
+        _ => {}
+    }
     let guide = Guide::load()?;
     let mut terminal = ratatui::init();
     let result = run(&mut terminal, &guide);

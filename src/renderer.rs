@@ -1,8 +1,8 @@
-use crate::{Action, Guide, Mode};
+use crate::{Guide, Mode};
 use ratatui::{
     layout::Rect,
     style::{Color, Stylize},
-    text::{Line, Span},
+    text::Line,
     widgets::Paragraph,
     Frame,
 };
@@ -13,7 +13,14 @@ const TEAL: Color = Color::Rgb(148, 226, 213);
 const MUTED: Color = Color::Rgb(166, 173, 200);
 const BASE: Color = Color::Rgb(30, 30, 46);
 
-pub fn draw(frame: &mut Frame, guide: &Guide, mode: Mode, page: &mut usize, message: &str) {
+pub fn draw(
+    frame: &mut Frame,
+    guide: &Guide,
+    mode: Mode,
+    page: &mut usize,
+    message: &str,
+    prompting: bool,
+) {
     let area = frame.area();
     frame.render_widget(Paragraph::new("").bg(BASE), area);
     let hints = guide.rows(mode);
@@ -45,15 +52,14 @@ pub fn draw(frame: &mut Frame, guide: &Guide, mode: Mode, page: &mut usize, mess
         Mode::Resize => " RESIZE ",
         Mode::Navigate => " NAVIGATE ",
     };
-    let mut title = vec![
-        mode_name.bold().fg(BASE).bg(BLUE),
-        format!("  Native prefix  {}   ", guide.prefix).fg(TEXT),
-    ];
+    let mut title = vec![mode_name.bold().fg(BASE).bg(BLUE), "  ".fg(TEXT)];
     if pages > 1 {
         title.push(format!("← →  {}/{}   ", *page + 1, pages).fg(MUTED));
     }
     title.push(
-        if mode == Mode::Prefix {
+        if prompting {
+            "Esc cancel"
+        } else if mode == Mode::Prefix {
             "Esc close"
         } else {
             "Esc back"
@@ -74,8 +80,9 @@ pub fn draw(frame: &mut Frame, guide: &Guide, mode: Mode, page: &mut usize, mess
         format!(" {message}").fg(Color::Rgb(249, 226, 175))
     } else {
         match mode {
-            Mode::Prefix => " Press a key to run   · native shortcut   uppercase = Shift".fg(MUTED),
-            _ => " Repeat keys to adjust   Enter done   Esc back".fg(MUTED),
+            Mode::Prefix => " Press a key to run   uppercase = Shift".fg(MUTED),
+            Mode::Navigate => " 1–9 switch tab and close guide   Enter done   Esc back".fg(MUTED),
+            Mode::Resize => " Repeat keys to adjust   Enter done   Esc back".fg(MUTED),
         }
     };
     frame.render_widget(
@@ -85,7 +92,6 @@ pub fn draw(frame: &mut Frame, guide: &Guide, mode: Mode, page: &mut usize, mess
 }
 
 fn shortcut(hint: &crate::Hint) -> Line<'static> {
-    let native = matches!(Action::from_hint(hint), Action::Native);
     let key = if let Some(letter) = hint.key.strip_prefix("shift+") {
         if letter.len() == 1 {
             letter.to_uppercase()
@@ -95,12 +101,8 @@ fn shortcut(hint: &crate::Hint) -> Line<'static> {
     } else {
         hint.key.clone()
     };
-    let line = vec![
-        Span::styled(if native { "·" } else { " " }, MUTED),
-        format!(" {key:<7} ")
-            .bold()
-            .fg(if native { MUTED } else { TEAL }),
-        hint.label.clone().fg(if native { MUTED } else { TEXT }),
-    ];
-    Line::from(line)
+    Line::from(vec![
+        format!("  {key:<7} ").bold().fg(TEAL),
+        hint.label.clone().fg(TEXT),
+    ])
 }
