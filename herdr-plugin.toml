@@ -1,0 +1,23 @@
+id = "herdr-keyhints"
+name = "Keyhints"
+version = "0.1.0"
+min_herdr_version = "0.9.5"
+description = "Show the configured shortcuts and run common actions"
+platforms = ["linux", "macos"]
+
+[[build]]
+command = ["cargo", "build", "--release", "--locked"]
+
+[[actions]]
+id = "open"
+title = "Show shortcuts"
+contexts = ["global"]
+command = ["herdr", "plugin", "pane", "open", "--plugin", "herdr-keyhints", "--entrypoint", "guide", "--focus"]
+
+[[panes]]
+id = "guide"
+title = "Keyhints"
+placement = "popup"
+width = "96%"
+height = 16
+command = ["target/release/herdr-keyhints"]
