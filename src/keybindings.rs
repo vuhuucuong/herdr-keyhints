@@ -35,6 +35,7 @@ impl Hint {
 }
 
 pub struct Guide {
+    pub prefix: String,
     pub hints: Vec<Hint>,
     pub navigation: Vec<Hint>,
     pub resize: Vec<Hint>,
@@ -177,6 +178,17 @@ impl Guide {
         if entries.is_empty() {
             return Err("cannot read Herdr's default keys".into());
         }
+        let prefix = keys
+            .get("prefix")
+            .or_else(|| {
+                entries
+                    .iter()
+                    .find(|(name, _)| name == "prefix")
+                    .map(|(_, value)| value)
+            })
+            .and_then(Value::as_str)
+            .unwrap_or("ctrl+b")
+            .to_owned();
         // Explicit assignments take precedence over displaced defaults.
         entries.sort_by_key(|(action, _)| !keys.contains_key(action));
         let mut seen = HashSet::new();
@@ -270,6 +282,7 @@ impl Guide {
             _ => 4,
         });
         Ok(Self {
+            prefix,
             hints,
             navigation,
             resize,
@@ -343,6 +356,42 @@ command = "scope.settings"
             guide.hints[1].action,
             Action::Plugin("scope.settings".into())
         );
+    }
+
+    #[test]
+    fn detach_respects_native_prefix_and_overrides() {
+        let defaults = r#"[keys]
+# prefix = "ctrl+b"
+# detach = "prefix+q"
+"#;
+        let guide = Guide::parse(defaults, "").unwrap();
+        assert_eq!(guide.prefix, "ctrl+b");
+        assert_eq!(guide.hints[0].key, "q");
+        assert_eq!(guide.hints[0].action, Action::Detach);
+        let guide = Guide::parse(
+            defaults,
+            r#"[keys]
+prefix = "ctrl+a"
+detach = ["prefix+d", "alt+q"]"#,
+        )
+        .unwrap();
+        assert_eq!(guide.prefix, "ctrl+a");
+        assert_eq!(guide.hints.len(), 1);
+        assert_eq!(guide.hints[0].key, "d");
+        assert!(Guide::parse(defaults, "[keys]\ndetach = ''")
+            .unwrap()
+            .hints
+            .is_empty());
+        let guide = Guide::parse(
+            defaults,
+            r#"[[keys.command]]
+key = "prefix+q"
+type = "shell"
+command = "true""#,
+        )
+        .unwrap();
+        assert_eq!(guide.hints.len(), 1);
+        assert_eq!(guide.hints[0].action, Action::Shell("true".into()));
     }
 
     #[test]

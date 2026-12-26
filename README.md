@@ -62,6 +62,7 @@ The table shows default keys **after opening Keyhints**. Uppercase letters in th
 | `h` `j` `k` `l` | Focus the pane to the left, below, above, or right |
 | `v` / `-` | Split right or down |
 | `z` | Toggle pane zoom |
+| `q` | Detach from Herdr and leave panes running |
 | `c` / `1`–`9` | Create a tab or switch to a numbered tab |
 | `p` / `n` | Switch to the previous or next tab |
 | `r` | Resize repeatedly with `h` `j` `k` `l` |
@@ -72,6 +73,8 @@ The table shows default keys **after opening Keyhints**. Uppercase letters in th
 In **Resize** and **Navigate**, press Enter to finish or Esc to return to the guide. Selecting a tab closes the popup so you can open it again in the destination tab. If the tab doesn't exist, try another number.
 
 For **rename** and **close**, press Enter to save or confirm, or Esc to cancel.
+
+**Detach** works on Linux and WSL when Keyhints can verify a single local interactive Herdr client using `ss` (iproute2), `/proc`, and Linux pidfds. It sends that client SIGINT to trigger Herdr’s clean detach. On macOS, with multiple clients, or when verification fails, the guide shows the native shortcut. For the Ctrl+B setup above, press Esc, then Ctrl+A → q.
 
 ## Which shortcuts appear?
 

@@ -52,6 +52,7 @@ fn target(mut items: Vec<Value>, resource: &str, direction: &str, key: &str) -> 
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
+    Detach,
     Mode(Mode),
     Pane(&'static str, &'static str),
     Focus(&'static str, &'static str, &'static str),
@@ -86,6 +87,7 @@ impl Action {
             }
         }
         Some(match action {
+            "detach" => Self::Detach,
             "cycle_pane_previous" => Self::Cycle("previous"),
             "cycle_pane_next" => Self::Cycle("next"),
             "edit_scrollback" => Self::PaneRequest("pane.edit_scrollback"),
@@ -143,7 +145,9 @@ impl Action {
                 let id = target(list(resource, collection)?, resource, direction, key)?;
                 herdr(&[resource, "focus", &id])?;
             }
-            Self::Close(_) | Self::Rename(_) | Self::Mode(_) => unreachable!("handled by guide"),
+            Self::Detach | Self::Close(_) | Self::Rename(_) | Self::Mode(_) => {
+                unreachable!("handled by guide")
+            }
         }
         Ok(())
     }

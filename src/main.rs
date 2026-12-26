@@ -1,4 +1,5 @@
 mod actions;
+mod detach;
 mod dispatch;
 mod keybindings;
 mod prompt;
@@ -96,6 +97,12 @@ fn run(terminal: &mut ratatui::DefaultTerminal, guide: &Guide) -> Result<()> {
             continue;
         };
         match &hint.action {
+            Action::Detach => {
+                if dispatch::in_guide() && detach::try_detach() {
+                    break;
+                }
+                message = format!("Esc, then {} → {key} to detach", guide.prefix);
+            }
             Action::Mode(next) => {
                 mode = *next;
                 page = 0;
