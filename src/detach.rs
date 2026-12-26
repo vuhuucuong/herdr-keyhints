@@ -1,11 +1,32 @@
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub fn try_detach() -> bool {
     false
+}
+
+#[cfg(any(target_os = "macos", test))]
+mod macos;
+
+#[cfg(target_os = "macos")]
+pub fn try_detach() -> bool {
+    macos::detach().is_some()
 }
 
 #[cfg(target_os = "linux")]
 pub fn try_detach() -> bool {
     linux::detach().is_some()
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn client_socket(api: &std::path::Path) -> Option<std::path::PathBuf> {
+    Some(api.with_file_name(format!("{}-client.sock", api.file_stem()?.to_str()?)))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn local_invocation(args: &[&[u8]]) -> bool {
+    matches!(
+        args,
+        [_] | [_, b"--session", _] | [_, b"session", b"attach", _]
+    )
 }
 
 #[cfg(target_os = "linux")]
@@ -88,17 +109,12 @@ mod linux {
             .unwrap_or(args)
             .split(|b| *b == 0)
             .collect();
-        same_user
-            && catches_interrupt
-            && matches!(
-                args.as_slice(),
-                [_] | [_, b"--session", _] | [_, b"session", b"attach", _]
-            )
+        same_user && catches_interrupt && super::local_invocation(&args)
     }
 
     pub(super) fn detach() -> Option<()> {
         let api = PathBuf::from(env::var_os("HERDR_SOCKET_PATH")?);
-        let path = api.with_file_name(format!("{}-client.sock", api.file_stem()?.to_str()?));
+        let path = super::client_socket(&api)?;
         let socket = path.to_str()?;
         let (pid, inode) = client(socket)?;
         // Pin the process before inspecting it, so PID reuse cannot redirect SIGINT.

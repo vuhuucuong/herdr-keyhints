@@ -8,7 +8,7 @@ Keyhints reads your Herdr bindings each time it opens. The screenshot shows a cu
 
 ## Quick start
 
-Requires Herdr 0.9.5 or later and Rust with Cargo on Linux, WSL, or macOS. Herdr builds the plugin during installation.
+Requires Herdr 0.9.5 or later and Rust with Cargo on Linux, WSL, or macOS. Herdr builds the plugin during installation. On macOS, install the Xcode Command Line Tools for the C compiler and system headers.
 
 Run these commands inside Herdr to install and try Keyhints before changing any bindings.
 
@@ -76,7 +76,12 @@ For **rename** and **close**, press Enter to save or confirm, or Esc to cancel.
 
 Press `q` to detach from any page, including **Resize** and **Navigate**. This shortcut follows Herdr’s default `prefix+q` binding. If you remap detach, use the new key from the main guide. A custom Navigate binding for `q` takes priority there.
 
-**Detach** works on Linux and WSL when Keyhints can verify a single local interactive Herdr client using `ss` (iproute2), `/proc`, and Linux pidfds. It sends that client SIGINT to trigger Herdr’s clean detach. On macOS, with multiple clients, or when verification fails, the guide shows the native shortcut. For the Ctrl+B setup above, press Esc, then Ctrl+A → q.
+**Detach** works with a single local interactive client in the current session, including named sessions. Keyhints sends that client `SIGINT` so Herdr can detach cleanly and leave your panes running.
+
+- On macOS, Keyhints uses native socket information and a process audit token.
+- On Linux and WSL, it uses `ss` (iproute2), `/proc`, and Linux pidfds.
+
+If several clients share the session, or Keyhints cannot verify the client or signal it safely, the guide shows the native shortcut. For the Ctrl+B setup above, press Esc, then Ctrl+A → q.
 
 ## Which shortcuts appear?
 
@@ -98,6 +103,8 @@ herdr plugin action invoke herdr-keyhints.open
 ```
 
 Rebuild after changing the source. Unlink a local installation before installing from GitHub.
+
+To test detach after a release build, run `python3 tests/detach.py` with Python 3.11 or later. It opens temporary default and named sessions, checks that the same shell survives reattachment, and tests the fallback with two attached clients.
 
 ## Remove
 
