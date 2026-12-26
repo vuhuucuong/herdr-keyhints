@@ -93,6 +93,15 @@ pub fn key_name(event: KeyEvent) -> String {
     modifiers.join("+")
 }
 
+fn matches_key(binding: &str, key: &str) -> bool {
+    if let Some(prefix) = binding.strip_suffix("1..9") {
+        return key
+            .strip_prefix(prefix)
+            .is_some_and(|s| matches!(s.as_bytes(), [b'1'..=b'9']));
+    }
+    binding == key
+}
+
 fn bindings(value: &Value) -> Vec<&str> {
     if let Some(keys) = value.as_array() {
         keys.iter().filter_map(Value::as_str).collect()
@@ -289,6 +298,23 @@ impl Guide {
         })
     }
 
+    pub fn action(&self, mode: Mode, key: &str) -> Option<&Action> {
+        let lookup = |mode| {
+            self.rows(mode)
+                .iter()
+                .find(|hint| matches_key(&hint.key, key))
+                .map(|hint| &hint.action)
+        };
+        // Only inherit q when it means detach. Mode-specific bindings win.
+        lookup(mode).or_else(|| {
+            if mode != Mode::Prefix && key == "q" {
+                lookup(Mode::Prefix).filter(|action| matches!(action, Action::Detach))
+            } else {
+                None
+            }
+        })
+    }
+
     pub fn rows(&self, mode: Mode) -> &[Hint] {
         match mode {
             Mode::Prefix => &self.hints,
@@ -392,6 +418,26 @@ command = "true""#,
         .unwrap();
         assert_eq!(guide.hints.len(), 1);
         assert_eq!(guide.hints[0].action, Action::Shell("true".into()));
+    }
+
+    #[test]
+    fn detach_on_q_is_available_unless_overridden() {
+        let defaults = r#"[keys]
+# detach = "prefix+q"
+# navigate_pane_left = "h""#;
+        let guide = Guide::parse(defaults, "").unwrap();
+        for mode in [Mode::Prefix, Mode::Navigate, Mode::Resize] {
+            assert_eq!(guide.action(mode, "q"), Some(&Action::Detach));
+            assert_eq!(guide.action(mode, "shift+q"), None);
+        }
+        let guide = Guide::parse(defaults, "[keys]\nnavigate_pane_left = 'q'").unwrap();
+        assert_eq!(
+            guide.action(Mode::Navigate, "q"),
+            Some(&Action::Pane("focus", "left"))
+        );
+        let guide = Guide::parse(defaults, "[keys]\ndetach = 'prefix+d'").unwrap();
+        assert_eq!(guide.action(Mode::Resize, "q"), None);
+        assert_eq!(guide.action(Mode::Navigate, "q"), None);
     }
 
     #[test]

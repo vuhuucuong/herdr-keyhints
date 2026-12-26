@@ -29,15 +29,6 @@ fn herdr(args: &[&str]) -> Result<String> {
     Ok(String::from_utf8(output.stdout)?)
 }
 
-fn matches_key(binding: &str, key: &str) -> bool {
-    if let Some(prefix) = binding.strip_suffix("1..9") {
-        return key
-            .strip_prefix(prefix)
-            .is_some_and(|s| matches!(s.as_bytes(), [b'1'..=b'9']));
-    }
-    binding == key
-}
-
 fn run(terminal: &mut ratatui::DefaultTerminal, guide: &Guide) -> Result<()> {
     let mut mode = if std::env::var("KEYHINTS_NAVIGATE").as_deref() == Ok("1") {
         Mode::Navigate
@@ -84,11 +75,7 @@ fn run(terminal: &mut ratatui::DefaultTerminal, guide: &Guide) -> Result<()> {
             "enter" if mode != Mode::Prefix => break,
             _ => {}
         }
-        let Some(hint) = guide
-            .rows(mode)
-            .iter()
-            .find(|hint| matches_key(&hint.key, &key))
-        else {
+        let Some(action) = guide.action(mode, &key) else {
             match key.as_str() {
                 "right" | "pagedown" => page += 1,
                 "left" | "pageup" => page = page.saturating_sub(1),
@@ -96,11 +83,12 @@ fn run(terminal: &mut ratatui::DefaultTerminal, guide: &Guide) -> Result<()> {
             }
             continue;
         };
-        match &hint.action {
+        match action {
             Action::Detach => {
                 if dispatch::in_guide() && detach::try_detach() {
                     break;
                 }
+                mode = Mode::Prefix;
                 message = format!("Esc, then {} → {key} to detach", guide.prefix);
             }
             Action::Mode(next) => {
@@ -108,7 +96,7 @@ fn run(terminal: &mut ratatui::DefaultTerminal, guide: &Guide) -> Result<()> {
                 page = 0;
             }
             Action::Close(resource) | Action::Rename(resource) => {
-                match Prompt::new(resource, matches!(hint.action, Action::Rename(_))) {
+                match Prompt::new(resource, matches!(action, Action::Rename(_))) {
                     Ok(next) => {
                         message = next.message();
                         prompt = Some(next);

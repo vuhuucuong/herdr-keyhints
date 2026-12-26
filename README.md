@@ -74,6 +74,8 @@ In **Resize** and **Navigate**, press Enter to finish or Esc to return to the gu
 
 For **rename** and **close**, press Enter to save or confirm, or Esc to cancel.
 
+Press `q` to detach from any page, including **Resize** and **Navigate**. This shortcut follows Herdr’s default `prefix+q` binding. If you remap detach, use the new key from the main guide. A custom Navigate binding for `q` takes priority there.
+
 **Detach** works on Linux and WSL when Keyhints can verify a single local interactive Herdr client using `ss` (iproute2), `/proc`, and Linux pidfds. It sends that client SIGINT to trigger Herdr’s clean detach. On macOS, with multiple clients, or when verification fails, the guide shows the native shortcut. For the Ctrl+B setup above, press Esc, then Ctrl+A → q.
 
 ## Which shortcuts appear?

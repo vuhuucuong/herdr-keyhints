@@ -1,4 +1,4 @@
-use crate::{Guide, Mode};
+use crate::{Action, Guide, Mode};
 use ratatui::{
     layout::Rect,
     style::{Color, Stylize},
@@ -28,6 +28,7 @@ pub fn draw(
     // Start each section with a heading and repeat it across column breaks.
     let mut cells = Vec::new();
     let mut group = "";
+    let mut detach_row = None;
     for hint in hints {
         if mode == Mode::Prefix && rows >= 3 {
             if hint.group != group && cells.len() % rows == rows - 1 {
@@ -37,6 +38,9 @@ pub fn draw(
                 group = hint.group;
                 cells.push(Line::from(format!("  {group}").bold().fg(BLUE)));
             }
+        }
+        if hint.key == "q" && hint.action == Action::Detach {
+            detach_row = Some(cells.len());
         }
         cells.push(shortcut(hint));
     }
@@ -66,6 +70,12 @@ pub fn draw(
         }
         .fg(MUTED),
     );
+    if !prompting
+        && detach_row.map(|row| row / size) != Some(*page)
+        && guide.action(mode, "q") == Some(&Action::Detach)
+    {
+        title.extend(["   q".bold().fg(TEAL), " detach".fg(TEXT)]);
+    }
     frame.render_widget(Line::from(title), area);
     if area.height < 3 {
         return;
